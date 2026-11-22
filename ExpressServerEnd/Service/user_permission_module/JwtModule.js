@@ -123,6 +123,9 @@ const jwtAuth = expressJwt
       // isFavorite 恒 false，计数照常返回；浏览 MQ 仍仅登录用户投递。
       // 正则未锚定，一条同时覆盖 /interaction/status 与 /interaction/status/{bizId}。
       { url: /\/api\/v1\/community\/interaction\/status/ },
+      // 热门抽奖榜：首页旁路信息，公开可读；上游 /interaction/hot-lotteries
+      // 已使用 OptionalUser，不使用登录身份，匿名访问不应被网关拦截。
+      { url: /\/api\/v1\/community\/interaction\/hot-lotteries/ },
       // 评论读接口（列表 / 详情 / 楼中楼 / 首页最新评论）对未登录用户同样可读：
       // be-message-service 侧 resolve_optional_viewer 已允许匿名，匿名时后端强制最多
       // 10 条并返回 viewer_is_anonymous 标记，前端渲染登录引导蒙层（对标 B 站）。
