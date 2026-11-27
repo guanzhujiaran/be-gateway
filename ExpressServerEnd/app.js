@@ -34,6 +34,13 @@ const ProxyEndPort = require("./routes/proxy");
 
 const app = express();
 
+// 关闭 Express 默认的弱 ETag（默认 `etag: 'weak'`）。
+// 网关只做反代，不托管静态资源：代理响应是 pipe 直出（本来就没有 ETag），
+// 而网关自己用 res.json 生成的响应（未登录 / 无权限 / 参数校验错误等）会被
+// 打上 ETag。浏览器缓存后带 If-None-Match 回来，Express 的 req.fresh 命中就
+// 直接回 304 + 空 body，前端拿不到 {code,msg}，表现为「静默失败」。
+app.set("etag", false);
+
 // 启动错误聚合上报定时器（10s 一个窗口，聚合后推送，与请求链路完全解耦）
 errorReporter.start();
 
@@ -157,8 +164,10 @@ app.use((err, req, resp, next) => {
     });
   }
   switch (err.status) {
-    case 401: // 未登录（业务问题：HTTP 状态码保持 200，通过 body.code 区分）
-      return resp.status(200).json({
+    case 401: // 未登录：HTTP 401 + body.code=-101，与 be-message 侧
+      // http_status_for_code(-101) → 401 的契约保持一致（详见
+      // docs/response-code-design.md：登录态用 401，其余自定义业务码才用 200）
+      return resp.status(401).json({
         code: RESPONSE_CODES.ERRORS.UNAUTHORIZED.code,
         msg: RESPONSE_CODES.ERRORS.UNAUTHORIZED.msg,
         ttl: 1,
