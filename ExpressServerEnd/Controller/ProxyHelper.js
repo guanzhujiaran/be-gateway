@@ -117,15 +117,21 @@ async function proxyErrorHandler(err, req, res) {
 /**
  * 上游响应触发告警的最低 HTTP 状态码。
  *
- * 默认 400（只采集 4xx）
- * 需要观察上游 4xx（例如排查「谁在 POST 打 GET 接口」）时，把环境变量
- * `GATEWAY_ALERT_UPSTREAM_MIN_STATUS` 调到 400 即可，无需改代码；
+ * 默认跟随全局「最低推送错误等级」`ERROR_PUSH_MIN_STATUS`（缺省 500）——
+ * 只有上游 5xx 才是「真正的报错」（详见 docs/response-code-design.md §8）。
+ * 上游 4xx（未登录 / 无权限 / 参数非法 / 不存在）都是业务结果，各后端已统一
+ * 返回 HTTP 200，即便个别旧接口仍返回 4xx，也不应计入告警，否则未登录请求
+ * 会把告警刷爆。
+ *
+ * 需要临时观察上游 4xx（例如排查「谁在 POST 打 GET 接口」）时，把
+ * `ERROR_PUSH_MIN_STATUS`（全局）或 `GATEWAY_ALERT_UPSTREAM_MIN_STATUS`
+ * （仅上游）调到 400 即可，无需改代码；
  * @type {number}
  */
 const UPSTREAM_ALERT_MIN_STATUS = errorReporter.readEnvInt(
   "GATEWAY_ALERT_UPSTREAM_MIN_STATUS",
-  400,
-  { min: 400, max: 599 },
+  errorReporter.readEnvInt("ERROR_PUSH_MIN_STATUS", 500, { min: 100, max: 599 }),
+  { min: 100, max: 599 },
 );
 
 /**

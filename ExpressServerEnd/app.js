@@ -98,6 +98,38 @@ function collectGatewayError(req, status, err) {
   });
 }
 
+/** 最低推送错误等级（等效 HTTP 状态码），默认 500，见 docs/response-code-design.md §8 */
+const PUSH_MIN_STATUS_ENV = "ERROR_PUSH_MIN_STATUS";
+
+/**
+ * 采集网关自身的业务类错误（4xx 语义：未登录 / 无权限）。
+ *
+ * 这类错误**不占用 HTTP 状态码**（统一 200，由 body.code 区分），
+ * 但「是否纳入告警」与 HTTP 状态码解耦：由 `ERROR_PUSH_MIN_STATUS` 决定。
+ * 默认 500 → 不采集；调到 400/401/403 时才会进入告警聚合（排查登录态/权限问题时用）。
+ *
+ * @param {Object} req
+ * @param {number} status 等效 HTTP 状态码（401 / 403）
+ * @param {string} kind 错误类型（gateway_401 / gateway_403）
+ * @param {Error} err
+ */
+function collectBusinessErrorIfEnabled(req, status, kind, err) {
+  const minStatus = errorReporter.readEnvInt(PUSH_MIN_STATUS_ENV, 500, {
+    min: 100,
+    max: 599,
+  });
+  if (status < minStatus) return;
+  errorReporter.collect({
+    kind,
+    status,
+    method: req.method,
+    path: req.originalUrl || req.url,
+    upstream: "gateway",
+    mid: (req.userInfoForHeader && req.userInfoForHeader.mid) || "",
+    code: (err && err.code) || "",
+  });
+}
+
 // 开发环境请求日志中间件
 if (run_env_args["env"] === "dev") {
   app.use((req, res, next) => {
@@ -157,6 +189,7 @@ app.use((err, req, resp, next) => {
   }
   // 权限错误（业务问题：HTTP 状态码保持 200，通过 body.code 区分）
   if (err.code === "permission_denied") {
+    collectBusinessErrorIfEnabled(req, 403, "gateway_403", err);
     return resp.status(200).json({
       code: RESPONSE_CODES.ERRORS.PERMISSION_DENIED.code,
       msg: RESPONSE_CODES.ERRORS.PERMISSION_DENIED.msg,
@@ -164,10 +197,13 @@ app.use((err, req, resp, next) => {
     });
   }
   switch (err.status) {
-    case 401: // 未登录：HTTP 401 + body.code=-101，与 be-message 侧
-      // http_status_for_code(-101) → 401 的契约保持一致（详见
-      // docs/response-code-design.md：登录态用 401，其余自定义业务码才用 200）
-      return resp.status(401).json({
+    case 401: // 未登录：HTTP 200 + body.code=-101
+      // 未登录是业务结果而非「真正的报错」，HTTP 层统一 200（详见
+      // docs/response-code-design.md §8）：只有 5xx / 上游不可达才返回非 200。
+      // 是否计入告警由 ERROR_PUSH_MIN_STATUS（默认 500）决定，调到 401/400 才采集。
+      // 前端按 code === -101 跳登录。
+      collectBusinessErrorIfEnabled(req, 401, "gateway_401", err);
+      return resp.status(200).json({
         code: RESPONSE_CODES.ERRORS.UNAUTHORIZED.code,
         msg: RESPONSE_CODES.ERRORS.UNAUTHORIZED.msg,
         ttl: 1,
